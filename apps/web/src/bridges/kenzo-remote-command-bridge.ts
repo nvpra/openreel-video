@@ -56,7 +56,7 @@ const REPLAY_WINDOW_MS = 10 * 60 * 1000;
 const MAX_REPLAY_IDS = 2_000;
 
 /** Validate the practical JSON Schema subset used by OpenReel agent tools. */
-function validateSchema(value: unknown, schema: Record<string, unknown>, path = "arguments"): string | null {
+export function validateKenzoToolArguments(value: unknown, schema: Record<string, unknown>, path = "arguments"): string | null {
   const type = schema.type;
   if (typeof type === "string") {
     const valid =
@@ -102,7 +102,7 @@ function validateSchema(value: unknown, schema: Record<string, unknown>, path = 
     if (typeof schema.maxItems === "number" && value.length > schema.maxItems) return `${path} has too many items`;
     if (isRecord(schema.items)) {
       for (let index = 0; index < value.length; index += 1) {
-        const error = validateSchema(value[index], schema.items, `${path}[${index}]`);
+        const error = validateKenzoToolArguments(value[index], schema.items, `${path}[${index}]`);
         if (error) return error;
       }
     }
@@ -121,7 +121,7 @@ function validateSchema(value: unknown, schema: Record<string, unknown>, path = 
         continue;
       }
       if (isRecord(childSchema)) {
-        const error = validateSchema(child, childSchema, `${path}.${key}`);
+        const error = validateKenzoToolArguments(child, childSchema, `${path}.${key}`);
         if (error) return error;
       }
     }
@@ -188,7 +188,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
       return;
     }
 
-    const schemaError = validateSchema(command.arguments, tool.inputSchema);
+    const schemaError = validateKenzoToolArguments(command.arguments, tool.inputSchema);
     if (schemaError) {
       send({ type: "command_rejected", id: command.id, reason: "invalid_arguments", detail: schemaError });
       return;
