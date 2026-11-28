@@ -51,6 +51,9 @@ jobs:
       - name: Build WASM modules
         run: pnpm build:wasm
 
+      - name: Validate Kenzo relay worker syntax
+        run: node --check apps/web/relay/worker.mjs
+
       - name: Run tests
         run: pnpm test
 
