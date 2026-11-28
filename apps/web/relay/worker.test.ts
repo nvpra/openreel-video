@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker from "./worker.mjs";
+import worker, { KenzoRoom } from "./worker.mjs";
 
 describe("Kenzo relay HTTP routes", () => {
   it("exposes a health endpoint", async () => {
@@ -46,5 +46,43 @@ describe("Kenzo relay HTTP routes", () => {
     expect(forwarded).not.toBeNull();
     expect(new URL(forwarded!.url).pathname).toBe("/mcp");
     expect(forwarded!.headers.get("Authorization")).toBe("Bearer controller-secret");
+  });
+});
+
+describe("Kenzo MCP Durable Object endpoint", () => {
+  it("rejects missing controller credentials", async () => {
+    const room = new KenzoRoom({
+      storage: { get: async () => ({ controllerHash: "not-the-hash", expiresAt: Date.now() + 60_000 }) },
+    }, {});
+    const response = await room.fetch(new Request("https://room.internal/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }));
+    expect(response.status).toBe(401);
+  });
+
+  it("returns the live registered editor tools to an authenticated MCP client", async () => {
+    const credential = "test-controller-token";
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential));
+    const hashHex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const room = new KenzoRoom({
+      storage: {
+        get: async (key: string) => key === "credentials"
+          ? { controllerHash: hashHex, expiresAt: Date.now() + 60_000 }
+          : { tools: [{ name: "timeline.get", inputSchema: { type: "object" } }] },
+      },
+    }, {});
+    const response = await room.fetch(new Request("https://room.internal/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }),
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      jsonrpc: "2.0",
+      id: 7,
+      result: { tools: [{ name: "timeline.get" }] },
+    });
   });
 });
