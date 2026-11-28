@@ -104,6 +104,7 @@ export class KenzoRoom {
   constructor(state, env) {
     this.state = state;
     this.env = env;
+    this.pendingCalls = new Map();
   }
 
   async fetch(request) {
