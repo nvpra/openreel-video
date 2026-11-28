@@ -17,3 +17,5 @@ export { runTurn } from "./loop";
 export type { RunTurnInput, RunTurnResult } from "./loop";
 export { buildSystemPrompt } from "./system-prompt";
 export { selectToolsForPrompt } from "./tool-router";
+
+export { listTools } from "./registry";
