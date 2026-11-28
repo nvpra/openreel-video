@@ -1,5 +1,5 @@
 const MAX_FRAME_BYTES = 64 * 1024;
-const PAIRING_TTL_MS = 10 * 60 * 1000;
+const PAIRING_TTL_MS = 24 * 60 * 60 * 1000;
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 const ALLOWED_ORIGINS = new Set([
   "https://openreel.pages.dev",
@@ -69,7 +69,9 @@ export default {
     const match = url.pathname.match(/^\/v1\/connect\/([0-9a-f-]{36})$/i);
     if (match) {
       const id = env.KENZO_ROOMS.idFromName(match[1]);
-      return env.KENZO_ROOMS.get(id).fetch(request);
+      const connectUrl = new URL(request.url);
+      connectUrl.pathname = "/connect";
+      return env.KENZO_ROOMS.get(id).fetch(new Request(connectUrl, request));
     }
 
     if (request.method === "OPTIONS" && url.pathname === "/v1/pair") {
