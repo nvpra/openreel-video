@@ -89,7 +89,7 @@ describe("AI connection dialog", () => {
     });
     complete.mockRejectedValueOnce(new Error("Model endpoint returned HTTP 429. Check the key, model ID and provider settings."));
     fireEvent.click(screen.getByRole("button", { name: "Test" }));
-    await waitFor(() => expect(screen.getByText(/HTTP 429/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Diagnostik · HTTP 429")).toBeInTheDocument());
     expect(screen.getByText(/Batas permintaan atau kuota tercapai/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Periksa kuota dan batas Gemini/ })).toHaveAttribute("href", "https://aistudio.google.com/rate-limit");
     expect(screen.queryByText("fixture-only-secret")).not.toBeInTheDocument();
