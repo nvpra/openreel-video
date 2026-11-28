@@ -86,3 +86,36 @@ describe("Kenzo MCP Durable Object endpoint", () => {
     });
   });
 });
+
+describe("Kenzo MCP request limits", () => {
+  async function authorizedRoom() {
+    const credential = "test-controller-token";
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential));
+    const hashHex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const room = new KenzoRoom({
+      storage: { get: async () => ({ controllerHash: hashHex, expiresAt: Date.now() + 60_000 }) },
+    }, {});
+    return { room, credential };
+  }
+
+  it("rejects non-JSON requests", async () => {
+    const { room, credential } = await authorizedRoom();
+    const response = await room.fetch(new Request("https://room.internal/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${credential}`, "Content-Type": "text/plain" },
+      body: "not json",
+    }));
+    expect(response.status).toBe(415);
+  });
+
+  it("enforces the request size limit without relying on content-length", async () => {
+    const { room, credential } = await authorizedRoom();
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", padding: "x".repeat(70 * 1024) });
+    const response = await room.fetch(new Request("https://room.internal/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
+      body,
+    }));
+    expect(response.status).toBe(413);
+  });
+});
