@@ -12,6 +12,8 @@ export type KenzoToolDefinition = {
   description?: string;
   inputSchema: Record<string, unknown>;
   readOnly?: boolean;
+  /** Destructive operations (permanent delete, overwrite, reset) always require approval. */
+  destructive?: boolean;
 };
 
 export type KenzoRemoteCommand = {
@@ -54,6 +56,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
   let stopped = false;
   let authenticated = false;
   const tools = new Map(options.tools.map((tool) => [tool.name, tool]));
+  const activeCommandIds = new Set<string>();
 
   function send(payload: Record<string, unknown>) {
     if (socket?.readyState !== WebSocket.OPEN) return;
@@ -98,9 +101,16 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
       return;
     }
 
+    if (activeCommandIds.has(command.id)) {
+      send({ type: "command_rejected", id: command.id, reason: "duplicate_command" });
+      return;
+    }
+    activeCommandIds.add(command.id);
     options.onCommand?.(command, "received");
     try {
-      if (!tool.readOnly) {
+      // Full Access Mode: ordinary edits run immediately. Only destructive
+      // operations need a human confirmation; read-only tools never do.
+      if (tool.destructive) {
         options.onCommand?.(command, "awaiting_confirmation");
         const approved = await options.confirmMutation(command, tool);
         if (!approved) {
@@ -122,6 +132,8 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
         error: error instanceof Error ? error.message : "Unknown execution error",
       });
       options.onCommand?.(command, "finished");
+    } finally {
+      activeCommandIds.delete(command.id);
     }
   }
 
@@ -161,6 +173,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
               type: "register_tools",
               tools: options.tools.map(({ name, description, inputSchema, readOnly }) => ({
                 name, description, inputSchema, readOnly: Boolean(readOnly),
+                destructive: Boolean(options.tools.find((tool) => tool.name === name)?.destructive),
               })),
             });
             socket?.removeEventListener("message", authListener);
