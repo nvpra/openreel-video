@@ -26,7 +26,7 @@ export function makeDirectBYOKClient(options: DirectConnection): LLMClient {
       throw new Error("The model endpoint could not be reached. Check its URL and browser CORS support. No proxy or security bypass is used.");
     }
     // Never include upstream response bodies: providers can echo credentials.
-    if (!res.ok) throw new LLMHttpError(`Model endpoint returned HTTP ${res.status}. Check the key, model ID and provider settings.`, res.status, parseRetryAfterMs(res.headers.get("retry-after")));
+    if (!res.ok) throw new LLMHttpError(res.status === 429 ? "Rate limit reached. The provider is throttling requests; wait before retrying and check the model quota if it continues." : `Model endpoint returned HTTP ${res.status}. Check the key, model ID and provider settings.`, res.status, parseRetryAfterMs(res.headers.get("retry-after")));
     let raw: unknown;
     try { raw = await res.json(); } catch { throw new Error("The endpoint returned invalid JSON. Check the API adapter and endpoint."); }
     if (!raw || typeof raw !== "object" || (provider === "openai" && !("choices" in raw)) || (provider === "anthropic" && !("content" in raw))) throw new Error("The endpoint returned an unsupported response. Choose the correct API adapter and a tool-capable model.");
