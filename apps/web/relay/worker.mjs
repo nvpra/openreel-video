@@ -28,6 +28,39 @@ async function digest(value) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+async function readJsonLimited(request) {
+  if (!request.body) throw new Error("empty_body");
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_FRAME_BYTES) {
+      await reader.cancel();
+      throw new Error("body_too_large");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 function allowedOrigin(request) {
   const origin = request.headers.get("Origin");
   return origin && ALLOWED_ORIGINS.has(origin) ? origin : null;
@@ -130,15 +163,16 @@ export class KenzoRoom {
       const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
       const credentials = await this.state.storage.get("credentials");
       if (!credentials || credentials.expiresAt <= Date.now() ||
-          !token || await digest(token) !== credentials.controllerHash) {
+          !token || !constantTimeEqual(await digest(token), credentials.controllerHash)) {
         return json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized controller" } }, 401);
       }
-      if (Number(request.headers.get("content-length") || 0) > MAX_FRAME_BYTES) {
-        return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }, 413);
+      if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+        return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Content-Type must be application/json" } }, 415);
       }
       let rpc;
-      try { rpc = await request.json(); } catch {
-        return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+      try { rpc = await readJsonLimited(request); } catch (error) {
+        const tooLarge = error instanceof Error && error.message === "body_too_large";
+        return json({ jsonrpc: "2.0", id: null, error: { code: tooLarge ? -32600 : -32700, message: tooLarge ? "Request too large" : "Parse error" } }, tooLarge ? 413 : 400);
       }
       if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
         return json({ jsonrpc: "2.0", id: rpc?.id ?? null, error: { code: -32600, message: "Invalid JSON-RPC request" } }, 400);
@@ -162,6 +196,9 @@ export class KenzoRoom {
         return json({ jsonrpc: "2.0", id: rpc.id, result: { tools: registry?.tools ?? [] } });
       }
       if (rpc.method === "tools/call") {
+        if (this.pendingCalls.size >= 4) {
+          return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32003, message: "Kenzo command queue is busy; retry shortly" } }, 429);
+        }
         const params = rpc.params || {};
         if (typeof params.name !== "string" || !params.arguments || typeof params.arguments !== "object" || Array.isArray(params.arguments)) {
           return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "Invalid tool call parameters" } }, 400);
@@ -169,6 +206,9 @@ export class KenzoRoom {
         const registry = await this.state.storage.get("registeredTools");
         const tool = registry?.tools?.find((item) => item.name === params.name);
         if (!tool) return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "Tool is not available on the paired device" } }, 404);
+        if (new TextEncoder().encode(JSON.stringify(params.arguments)).byteLength > 48 * 1024) {
+          return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "Tool arguments exceed the 48 KB limit" } }, 413);
+        }
         const device = this.state.getWebSockets().find((peer) => peer.deserializeAttachment()?.role === "device");
         if (!device) return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32002, message: "Kenzo device is offline" } }, 503);
         const commandId = crypto.randomUUID().replace(/-/g, "");
@@ -250,8 +290,8 @@ export class KenzoRoom {
         return;
       }
       const suppliedHash = await digest(payload.credential);
-      const role = suppliedHash === credentials.deviceHash ? "device" :
-        suppliedHash === credentials.controllerHash ? "controller" : null;
+      const role = constantTimeEqual(suppliedHash, credentials.deviceHash) ? "device" :
+        constantTimeEqual(suppliedHash, credentials.controllerHash) ? "controller" : null;
       if (!role) {
         socket.send(JSON.stringify({ type: "authentication_failed" }));
         socket.close(4001, "Invalid credential");
