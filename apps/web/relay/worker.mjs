@@ -1,0 +1,195 @@
+const MAX_FRAME_BYTES = 64 * 1024;
+const PAIRING_TTL_MS = 10 * 60 * 1000;
+const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+const ALLOWED_ORIGINS = new Set([
+  "https://openreel.pages.dev",
+  "https://openreel-preview.pages.dev",
+  "https://openreel.video",
+  "https://app.openreel.video",
+  "http://localhost:5173",
+  "http://localhost:4173",
+]);
+
+function json(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+function randomToken(bytes = 32) {
+  const data = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function digest(value) {
+  const bytes = new TextEncoder().encode(value);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function allowedOrigin(request) {
+  const origin = request.headers.get("Origin");
+  return origin && ALLOWED_ORIGINS.has(origin) ? origin : null;
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") return json({ service: "kenzo-relay", status: "ok" });
+
+    if (url.pathname === "/v1/pair" && request.method === "POST") {
+      const origin = allowedOrigin(request);
+      if (request.headers.has("Origin") && !origin) return json({ error: "origin_not_allowed" }, 403);
+      const deviceId = crypto.randomUUID();
+      const deviceCredential = randomToken();
+      const controllerCredential = randomToken();
+      const roomId = env.KENZO_ROOMS.idFromName(deviceId);
+      const room = env.KENZO_ROOMS.get(roomId);
+      const initialized = await room.fetch("https://kenzo-room.internal/_initialize", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          deviceHash: await digest(deviceCredential),
+          controllerHash: await digest(controllerCredential),
+          expiresAt: Date.now() + ROOM_TTL_MS,
+        }),
+      });
+      if (!initialized.ok) return json({ error: "pairing_initialization_failed" }, 502);
+      return json({
+        deviceId,
+        deviceCredential,
+        controllerCredential,
+        websocketUrl: `wss://${url.host}/v1/connect/${deviceId}`,
+        pairingExpiresAt: Date.now() + PAIRING_TTL_MS,
+        warning: "Save both credentials now. They are shown only once.",
+      }, 201, origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {});
+    }
+
+    const match = url.pathname.match(/^\/v1\/connect\/([0-9a-f-]{36})$/i);
+    if (match) {
+      const id = env.KENZO_ROOMS.idFromName(match[1]);
+      return env.KENZO_ROOMS.get(id).fetch(request);
+    }
+
+    if (request.method === "OPTIONS" && url.pathname === "/v1/pair") {
+      const origin = allowedOrigin(request);
+      if (!origin) return new Response(null, { status: 403 });
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": origin,
+          "access-control-allow-methods": "POST, OPTIONS",
+          "access-control-allow-headers": "content-type",
+          "access-control-max-age": "600",
+          vary: "Origin",
+        },
+      });
+    }
+    return json({ error: "not_found" }, 404);
+  },
+};
+
+export class KenzoRoom {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/_initialize" && request.method === "POST") {
+      const data = await request.json();
+      if (typeof data.deviceHash !== "string" || typeof data.controllerHash !== "string" ||
+          typeof data.expiresAt !== "number" || data.expiresAt <= Date.now()) {
+        return json({ error: "invalid_initialization" }, 400);
+      }
+      const existing = await this.state.storage.get("credentials");
+      if (existing) return json({ error: "room_already_initialized" }, 409);
+      await this.state.storage.put("credentials", {
+        deviceHash: data.deviceHash,
+        controllerHash: data.controllerHash,
+        expiresAt: data.expiresAt,
+      });
+      return json({ ok: true });
+    }
+
+    if (url.pathname !== "/connect" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return json({ error: "websocket_upgrade_required" }, 426);
+    }
+    const credentials = await this.state.storage.get("credentials");
+    if (!credentials || credentials.expiresAt <= Date.now()) return json({ error: "pairing_expired" }, 410);
+
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.state.acceptWebSocket(server);
+    server.serializeAttachment({ role: null });
+    server.send(JSON.stringify({ type: "authenticate_required" }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(socket, message) {
+    const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
+    if (new TextEncoder().encode(raw).byteLength > MAX_FRAME_BYTES) {
+      socket.send(JSON.stringify({ type: "protocol_error", code: "message_too_large" }));
+      socket.close(1009, "Message too large");
+      return;
+    }
+
+    let payload;
+    try { payload = JSON.parse(raw); } catch {
+      socket.send(JSON.stringify({ type: "protocol_error", code: "invalid_json" }));
+      return;
+    }
+
+    const attachment = socket.deserializeAttachment() || { role: null };
+    if (!attachment.role) {
+      if (payload?.type !== "authenticate" || typeof payload.deviceId !== "string" ||
+          typeof payload.credential !== "string" || payload.deviceId.length > 64 || payload.credential.length > 256) {
+        socket.send(JSON.stringify({ type: "authentication_failed" }));
+        socket.close(4001, "Authentication required");
+        return;
+      }
+      const credentials = await this.state.storage.get("credentials");
+      if (!credentials || credentials.expiresAt <= Date.now()) {
+        socket.send(JSON.stringify({ type: "authentication_failed" }));
+        socket.close(4001, "Pairing expired");
+        return;
+      }
+      const suppliedHash = await digest(payload.credential);
+      const role = suppliedHash === credentials.deviceHash ? "device" :
+        suppliedHash === credentials.controllerHash ? "controller" : null;
+      if (!role) {
+        socket.send(JSON.stringify({ type: "authentication_failed" }));
+        socket.close(4001, "Invalid credential");
+        return;
+      }
+      const sockets = this.state.getWebSockets();
+      for (const peer of sockets) {
+        const peerRole = peer.deserializeAttachment()?.role;
+        if (peerRole === role && peer !== socket) peer.close(4000, "Replaced by a newer connection");
+      }
+      socket.serializeAttachment({ role });
+      socket.send(JSON.stringify({ type: "authenticated", role }));
+      return;
+    }
+
+    const peers = this.state.getWebSockets();
+    const targetRole = attachment.role === "device" ? "controller" : "device";
+    let delivered = false;
+    for (const peer of peers) {
+      if (peer === socket || peer.deserializeAttachment()?.role !== targetRole) continue;
+      try { peer.send(raw); delivered = true; } catch { /* stale socket */ }
+    }
+    if (!delivered) socket.send(JSON.stringify({ type: "peer_offline" }));
+  }
+
+  webSocketClose(socket) {
+    try { socket.close(1000, "Connection closed"); } catch { /* already closed */ }
+  }
+
+  webSocketError(socket) {
+    try { socket.close(1011, "WebSocket error"); } catch { /* already closed */ }
+  }
+}
