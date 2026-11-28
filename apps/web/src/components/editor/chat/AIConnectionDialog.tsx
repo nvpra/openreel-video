@@ -169,7 +169,7 @@ function ConnectionForm({ onClose }: { onClose: () => void }) {
     } catch (e) {
       if (!ac.signal.aborted) {
         const message = e instanceof Error ? e.message : "Connection test failed.";
-        const status = Number(message.match(/HTTP\\s+(\\d{3})/i)?.[1] ?? 0) || undefined;
+        const status = Number(message.match(/HTTP\s+(\d{3})/i)?.[1] ?? 0) || undefined;
         const diagnosis =
           status === 401 ? "API key ditolak atau tidak valid. Periksa key dan project yang dipakai." :
           status === 403 ? "Akses ditolak. Periksa izin API, billing, dan pembatasan project." :
