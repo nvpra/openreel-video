@@ -70,6 +70,7 @@ export const KenzoPairingPanel: React.FC = () => {
       deviceId: pairing.deviceId,
       controllerCredential: pairing.controllerCredential,
       websocketUrl: pairing.websocketUrl,
+      mcpUrl: new URL("/v1/mcp/" + pairing.deviceId, relayBaseUrl.trim()).toString(),
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -133,6 +134,10 @@ export const KenzoPairingPanel: React.FC = () => {
               <div className="text-xs">
                 <span className="text-fg-2">Device ID</span>
                 <code className="mt-1 block break-all">{pairing.deviceId}</code>
+              </div>
+              <div className="text-xs">
+                <span className="text-fg-2">URL MCP untuk konektor ChatGPT</span>
+                <code className="mt-1 block break-all">{new URL("/v1/mcp/" + pairing.deviceId, relayBaseUrl.trim()).toString()}</code>
               </div>
               <div className="text-xs">
                 <span className="text-fg-2">Kode pengendali ChatGPT (rahasia)</span>
