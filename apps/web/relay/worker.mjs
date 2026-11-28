@@ -66,6 +66,14 @@ export default {
       }, 201, origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {});
     }
 
+    const mcpMatch = url.pathname.match(/^\/v1\/mcp\/([0-9a-f-]{36})$/i);
+    if (mcpMatch && request.method === "POST") {
+      const id = env.KENZO_ROOMS.idFromName(mcpMatch[1]);
+      const internal = new URL(request.url);
+      internal.pathname = "/mcp";
+      return env.KENZO_ROOMS.get(id).fetch(new Request(internal, request));
+    }
+
     const match = url.pathname.match(/^\/v1\/connect\/([0-9a-f-]{36})$/i);
     if (match) {
       const id = env.KENZO_ROOMS.idFromName(match[1]);
@@ -114,6 +122,87 @@ export class KenzoRoom {
         expiresAt: data.expiresAt,
       });
       return json({ ok: true });
+    }
+
+    if (url.pathname === "/mcp" && request.method === "POST") {
+      const authorization = request.headers.get("Authorization") || "";
+      const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      const credentials = await this.state.storage.get("credentials");
+      if (!credentials || credentials.expiresAt <= Date.now() ||
+          !token || await digest(token) !== credentials.controllerHash) {
+        return json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized controller" } }, 401);
+      }
+      if (Number(request.headers.get("content-length") || 0) > MAX_FRAME_BYTES) {
+        return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }, 413);
+      }
+      let rpc;
+      try { rpc = await request.json(); } catch {
+        return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+      }
+      if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
+        return json({ jsonrpc: "2.0", id: rpc?.id ?? null, error: { code: -32600, message: "Invalid JSON-RPC request" } }, 400);
+      }
+      if (rpc.method === "notifications/initialized" || rpc.method === "notifications/cancelled") {
+        return new Response(null, { status: 202 });
+      }
+      if (rpc.method === "initialize") {
+        return json({
+          jsonrpc: "2.0", id: rpc.id,
+          result: {
+            protocolVersion: "2025-03-26",
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: "kenzo-video-editor", version: "0.1.0" },
+          },
+        });
+      }
+      if (rpc.method === "ping") return json({ jsonrpc: "2.0", id: rpc.id, result: {} });
+      if (rpc.method === "tools/list") {
+        const registry = await this.state.storage.get("registeredTools");
+        return json({ jsonrpc: "2.0", id: rpc.id, result: { tools: registry?.tools ?? [] } });
+      }
+      if (rpc.method === "tools/call") {
+        const params = rpc.params || {};
+        if (typeof params.name !== "string" || !params.arguments || typeof params.arguments !== "object" || Array.isArray(params.arguments)) {
+          return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "Invalid tool call parameters" } }, 400);
+        }
+        const registry = await this.state.storage.get("registeredTools");
+        const tool = registry?.tools?.find((item) => item.name === params.name);
+        if (!tool) return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "Tool is not available on the paired device" } }, 404);
+        const device = this.state.getWebSockets().find((peer) => peer.deserializeAttachment()?.role === "device");
+        if (!device) return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32002, message: "Kenzo device is offline" } }, 503);
+        const commandId = crypto.randomUUID().replace(/-/g, "");
+        const expiresAt = Date.now() + 55_000;
+        const responsePromise = new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            this.pendingCalls.delete(commandId);
+            resolve({ status: "failed", error: "Kenzo command timed out" });
+          }, 55_000);
+          this.pendingCalls.set(commandId, (result) => {
+            clearTimeout(timer);
+            resolve(result);
+          });
+        });
+        try {
+          device.send(JSON.stringify({
+            type: "command", id: commandId, tool: params.name,
+            arguments: params.arguments, expiresAt,
+          }));
+        } catch {
+          this.pendingCalls.delete(commandId);
+          return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32002, message: "Could not reach Kenzo device" } }, 503);
+        }
+        const execution = await responsePromise;
+        const succeeded = execution.status === "succeeded";
+        const result = execution.result;
+        const content = Array.isArray(result?.content) ? result.content : [
+          { type: "text", text: execution.error || execution.reason || (succeeded ? "Command completed" : "Command failed") },
+        ];
+        return json({
+          jsonrpc: "2.0", id: rpc.id,
+          result: { content, isError: !succeeded, structuredContent: { commandId, status: execution.status } },
+        });
+      }
+      return json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Method not found" } }, 404);
     }
 
     if (url.pathname !== "/connect" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -181,6 +270,14 @@ export class KenzoRoom {
         if (registry) socket.send(JSON.stringify(registry));
       }
       return;
+    }
+
+    if (attachment.role === "device" && payload?.type === "command_result" && typeof payload.id === "string") {
+      const settle = this.pendingCalls.get(payload.id);
+      if (settle) {
+        this.pendingCalls.delete(payload.id);
+        settle(payload);
+      }
     }
 
     // Keep only the latest, bounded tool manifest so a controller that
