@@ -174,7 +174,22 @@ export class KenzoRoom {
       }
       socket.serializeAttachment({ role });
       socket.send(JSON.stringify({ type: "authenticated", role }));
+      // A controller may connect after the device has registered its tools.
+      // Replay the latest registry so pairing order does not matter.
+      if (role === "controller") {
+        const registry = await this.state.storage.get("registeredTools");
+        if (registry) socket.send(JSON.stringify(registry));
+      }
       return;
+    }
+
+    // Keep only the latest, bounded tool manifest so a controller that
+    // reconnects can discover the device capabilities without a new pairing.
+    if (attachment.role === "device" && payload?.type === "register_tools" && Array.isArray(payload.tools)) {
+      await this.state.storage.put("registeredTools", {
+        type: "register_tools",
+        tools: payload.tools.slice(0, 200),
+      });
     }
 
     const peers = this.state.getWebSockets();
