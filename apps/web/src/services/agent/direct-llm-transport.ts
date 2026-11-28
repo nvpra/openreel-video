@@ -32,5 +32,6 @@ export function makeDirectBYOKClient(options: DirectConnection): LLMClient {
     if (!raw || typeof raw !== "object" || (provider === "openai" && !("choices" in raw)) || (provider === "anthropic" && !("content" in raw))) throw new Error("The endpoint returned an unsupported response. Choose the correct API adapter and a tool-capable model.");
     return raw;
   }, { signal: options.signal, retries: 2 });
-  return makeClientFromSend({ provider, model: options.model.trim(), maxTokens: 4096, send });
+  const isGoogleGemini = baseUrl === "https://generativelanguage.googleapis.com/v1beta/openai";
+  return makeClientFromSend({ provider, model: options.model.trim(), maxTokens: 4096, omitMaxTokens: isGoogleGemini, send });
 }

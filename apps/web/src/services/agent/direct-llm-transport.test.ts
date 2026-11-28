@@ -11,6 +11,15 @@ describe("direct BYOK adapters", () => {
     const [url, init] = fetch.mock.calls[0] as unknown as [string, globalThis.RequestInit];
     expect(url).toBe("http://localhost:1234/v1/chat/completions"); expect(init.credentials).toBe("omit"); expect(init.redirect).toBe("error"); expect(JSON.parse(init.body as string).model).toBe("custom/model");
   });
+  it("omits the OpenAI token limit for Google Gemini compatibility", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "ready" }, finish_reason: "stop" }] }), { status: 200 })); vi.stubGlobal("fetch", fetch);
+    const client = makeDirectBYOKClient({ provider: "compatible", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-4-hydrogen", apiKey: "fixture-key" });
+    expect((await client.complete({ messages: [], tools: [] })).text).toBe("ready");
+    const [, init] = fetch.mock.calls[0] as unknown as [string, globalThis.RequestInit];
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe("gemini-4-hydrogen");
+    expect(body).not.toHaveProperty("max_completion_tokens");
+  });
   it("uses the Anthropic adapter and never exposes upstream credential echoes in errors", async () => {
     const fetch = vi.fn(async () => new Response("fixture-secret-echo", { status: 401 })); vi.stubGlobal("fetch", fetch);
     const client = makeDirectBYOKClient({ provider: "anthropic", baseUrl: "https://example.com/v1", model: "fixture-model", apiKey: "fixture-key" });
