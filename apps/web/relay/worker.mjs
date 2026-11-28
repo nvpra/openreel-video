@@ -74,6 +74,15 @@ export default {
     if (url.pathname === "/v1/pair" && request.method === "POST") {
       const origin = allowedOrigin(request);
       if (request.headers.has("Origin") && !origin) return json({ error: "origin_not_allowed" }, 403);
+      const clientIp = request.headers.get("CF-Connecting-IP");
+      if (clientIp) {
+        const limiterId = env.KENZO_ROOMS.idFromName("pairing-rate:" + clientIp);
+        const limiter = env.KENZO_ROOMS.get(limiterId);
+        const rateResponse = await limiter.fetch("https://kenzo-room.internal/_rate-limit", { method: "POST" });
+        if (rateResponse.status === 429) {
+          return json({ error: "pairing_rate_limited", retryAfterSeconds: 600 }, 429, { "retry-after": "600" });
+        }
+      }
       const deviceId = crypto.randomUUID();
       const deviceCredential = randomToken();
       const controllerCredential = randomToken();
@@ -142,6 +151,19 @@ export class KenzoRoom {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/_rate-limit" && request.method === "POST") {
+      const now = Date.now();
+      const windowMs = 10 * 60 * 1000;
+      const attempts = (await this.state.storage.get("pairAttempts") || []).filter((time) => now - time < windowMs);
+      if (attempts.length >= 5) {
+        await this.state.storage.put("pairAttempts", attempts);
+        return json({ error: "rate_limited" }, 429, { "retry-after": "600" });
+      }
+      attempts.push(now);
+      await this.state.storage.put("pairAttempts", attempts);
+      return json({ ok: true, remaining: 5 - attempts.length });
+    }
+
     if (url.pathname === "/_initialize" && request.method === "POST") {
       const data = await request.json();
       if (typeof data.deviceHash !== "string" || typeof data.controllerHash !== "string" ||
