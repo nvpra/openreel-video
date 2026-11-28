@@ -51,12 +51,91 @@ function safeJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+const MAX_COMMAND_TTL_MS = 5 * 60 * 1000;
+const REPLAY_WINDOW_MS = 10 * 60 * 1000;
+const MAX_REPLAY_IDS = 2_000;
+
+/** Validate the practical JSON Schema subset used by OpenReel agent tools. */
+function validateSchema(value: unknown, schema: Record<string, unknown>, path = "arguments"): string | null {
+  const type = schema.type;
+  if (typeof type === "string") {
+    const valid =
+      type === "object" ? isRecord(value) :
+      type === "array" ? Array.isArray(value) :
+      type === "string" ? typeof value === "string" :
+      type === "number" ? typeof value === "number" && Number.isFinite(value) :
+      type === "integer" ? typeof value === "number" && Number.isSafeInteger(value) :
+      type === "boolean" ? typeof value === "boolean" :
+      type === "null" ? value === null : true;
+    if (!valid) return `${path} must be ${type}`;
+  } else if (Array.isArray(type) && !type.some((candidate) => {
+    if (candidate === "null") return value === null;
+    if (candidate === "object") return isRecord(value);
+    if (candidate === "array") return Array.isArray(value);
+    if (candidate === "integer") return typeof value === "number" && Number.isSafeInteger(value);
+    if (candidate === "number") return typeof value === "number" && Number.isFinite(value);
+    return typeof value === candidate;
+  })) {
+    return `${path} has an invalid type`;
+  }
+
+  if (Array.isArray(schema.enum) && !schema.enum.some((entry) => JSON.stringify(entry) === JSON.stringify(value))) {
+    return `${path} is not an allowed value`;
+  }
+
+  if (typeof value === "string") {
+    if (typeof schema.minLength === "number" && value.length < schema.minLength) return `${path} is too short`;
+    if (typeof schema.maxLength === "number" && value.length > schema.maxLength) return `${path} is too long`;
+    if (typeof schema.pattern === "string") {
+      try { if (!new RegExp(schema.pattern).test(value)) return `${path} has an invalid format`; }
+      catch { return `${path} uses an invalid validation pattern`; }
+    }
+  }
+
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum) return `${path} is below minimum`;
+    if (typeof schema.maximum === "number" && value > schema.maximum) return `${path} is above maximum`;
+  }
+
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === "number" && value.length < schema.minItems) return `${path} has too few items`;
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) return `${path} has too many items`;
+    if (isRecord(schema.items)) {
+      for (let index = 0; index < value.length; index += 1) {
+        const error = validateSchema(value[index], schema.items, `${path}[${index}]`);
+        if (error) return error;
+      }
+    }
+  }
+
+  if (isRecord(value)) {
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    for (const key of required) {
+      if (typeof key === "string" && !(key in value)) return `${path}.${key} is required`;
+    }
+    const properties = isRecord(schema.properties) ? schema.properties : {};
+    for (const [key, child] of Object.entries(value)) {
+      const childSchema = properties[key];
+      if (childSchema === undefined) {
+        if (schema.additionalProperties === false) return `${path}.${key} is not allowed`;
+        continue;
+      }
+      if (isRecord(childSchema)) {
+        const error = validateSchema(child, childSchema, `${path}.${key}`);
+        if (error) return error;
+      }
+    }
+  }
+  return null;
+}
+
 export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
   let socket: WebSocket | null = null;
   let stopped = false;
   let authenticated = false;
   const tools = new Map(options.tools.map((tool) => [tool.name, tool]));
   const activeCommandIds = new Set<string>();
+  const seenCommandIds = new Map<string, number>();
 
   function send(payload: Record<string, unknown>) {
     if (socket?.readyState !== WebSocket.OPEN) return;
@@ -89,9 +168,17 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
       typeof command.tool !== "string" ||
       !isRecord(command.arguments) ||
       typeof command.expiresAt !== "number" ||
-      command.expiresAt <= Date.now()
+      command.expiresAt <= Date.now() ||
+      command.expiresAt > Date.now() + MAX_COMMAND_TTL_MS
     ) {
       send({ type: "command_rejected", id: typeof command.id === "string" ? command.id : null, reason: "invalid_or_expired" });
+      return;
+    }
+
+    const now = Date.now();
+    for (const [id, expiry] of seenCommandIds) if (expiry <= now) seenCommandIds.delete(id);
+    if (seenCommandIds.has(command.id)) {
+      send({ type: "command_rejected", id: command.id, reason: "replayed_command" });
       return;
     }
 
@@ -101,11 +188,23 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
       return;
     }
 
+    const schemaError = validateSchema(command.arguments, tool.inputSchema);
+    if (schemaError) {
+      send({ type: "command_rejected", id: command.id, reason: "invalid_arguments", detail: schemaError });
+      return;
+    }
+
     if (activeCommandIds.has(command.id)) {
       send({ type: "command_rejected", id: command.id, reason: "duplicate_command" });
       return;
     }
     activeCommandIds.add(command.id);
+    seenCommandIds.set(command.id, command.expiresAt + REPLAY_WINDOW_MS);
+    while (seenCommandIds.size > MAX_REPLAY_IDS) {
+      const oldest = seenCommandIds.keys().next().value;
+      if (oldest === undefined) break;
+      seenCommandIds.delete(oldest);
+    }
     options.onCommand?.(command, "received");
     try {
       // Full Access Mode: ordinary edits run immediately. Only destructive
