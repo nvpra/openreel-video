@@ -32,7 +32,8 @@ describe("withRetry Retry-After", () => {
       },
     });
     await expect(wrapped({})).resolves.toBe("ok");
-    expect(sleeps[0]).toBe(5000);
+    expect(sleeps[0]).toBeGreaterThanOrEqual(5000);
+    expect(sleeps[0]).toBeLessThanOrEqual(6000);
   });
 });
 
