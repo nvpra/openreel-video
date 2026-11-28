@@ -46,8 +46,9 @@ Create a custom MCP connector in ChatGPT using the MCP URL shown in Kenzo. Confi
 ## Security and operational notes
 
 - Pairing credentials currently expire after 24 hours. Re-pair after expiry.
+- Pair creation is rate-limited to five attempts per client IP per ten minutes.
 - Do not publish the controller credential or include it in screenshots.
 - The relay forwards tool metadata and command results; media/project files remain on the device.
 - Destructive actions still require confirmation in the Kenzo app.
-- The current relay has bounded request sizes and command concurrency, but it is not yet production-hardened: pairing endpoint rate limiting, credential revocation/rotation, durable audit logs, and external monitoring remain outstanding.
+- The current relay has bounded request sizes and command concurrency, but it is not yet production-hardened: credential revocation/rotation, durable audit logs, and external monitoring remain outstanding.
 - Restrict Worker access and review Cloudflare logs. Do not deploy publicly for sensitive projects until the remaining security work and device tests are complete.
