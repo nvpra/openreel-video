@@ -52,6 +52,7 @@ function safeJson(value: unknown): string {
 export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
   let socket: WebSocket | null = null;
   let stopped = false;
+  let authenticated = false;
   const tools = new Map(options.tools.map((tool) => [tool.name, tool]));
 
   function send(payload: Record<string, unknown>) {
@@ -74,6 +75,10 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
     }
 
     if (!isRecord(message) || message.type !== "command") return;
+    if (!authenticated) {
+      send({ type: "command_rejected", id: typeof message.id === "string" ? message.id : null, reason: "not_authenticated" });
+      return;
+    }
     const command = message as unknown as KenzoRemoteCommand;
     if (
       typeof command.id !== "string" ||
@@ -124,6 +129,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
     connect() {
       if (socket && socket.readyState <= WebSocket.OPEN) return;
       stopped = false;
+      authenticated = false;
       options.onStatus?.("connecting");
       socket = new WebSocket(options.relayUrl);
 
@@ -137,6 +143,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
       });
 
       socket.addEventListener("close", () => {
+        authenticated = false;
         options.onStatus?.("offline");
         socket = null;
       });
@@ -148,6 +155,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
         try {
           const payload = JSON.parse(event.data) as Record<string, unknown>;
           if (payload.type === "authenticated") {
+            authenticated = true;
             options.onStatus?.("online");
             send({
               type: "register_tools",
@@ -157,6 +165,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
             });
             socket?.removeEventListener("message", authListener);
           } else if (payload.type === "authentication_failed") {
+            authenticated = false;
             options.onStatus?.("error");
             socket?.close(4001, "Authentication failed");
           }
@@ -169,6 +178,7 @@ export function createKenzoRemoteBridge(options: KenzoBridgeOptions) {
 
     disconnect() {
       stopped = true;
+      authenticated = false;
       socket?.close(1000, "Device disconnected");
       socket = null;
       options.onStatus?.("offline");
