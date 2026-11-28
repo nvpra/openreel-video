@@ -31,6 +31,7 @@ export default defineConfig({
       "src/**/*.spec.ts",
       "src/**/*.spec.tsx",
       "vite-plugins/**/*.test.ts",
+      "relay/**/*.test.ts",
     ],
     setupFiles: ["./src/test/render-hook.ts", "./src/test/setup.ts"],
     // Full-editor UI tests render the real editor; under a parallel full run
