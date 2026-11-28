@@ -237,8 +237,16 @@ export function createKenzoControllerBridge(options: KenzoControllerOptions) {
     const ttlMs = Math.min(5 * 60 * 1000, Math.max(1_000, settings.ttlMs ?? 60_000));
     const command: KenzoControllerCommand = { id, tool, arguments: args, expiresAt: Date.now() + ttlMs };
     return new Promise((resolve, reject) => {
-      pending.set(id, resolve);
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("Kenzo command timed out"));
+      }, ttlMs);
+      pending.set(id, (result) => {
+        clearTimeout(timeout);
+        resolve(result);
+      });
       if (!send({ type: "command", ...command })) {
+        clearTimeout(timeout);
         pending.delete(id);
         reject(new Error("Unable to send command"));
       }
