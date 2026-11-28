@@ -86,3 +86,26 @@ Read-only tools may execute immediately after authentication and validation. Tim
 ## Current status
 
 This file is an implementation contract, not a claim that the relay, ChatGPT connector, or Android pairing is already deployed. The existing desktop MCP server is local-only and is not sufficient for ChatGPT mobile to control the Android PWA.
+
+## Remote MCP endpoint (implemented, not yet deployed)
+
+The relay Worker now exposes a stateless Streamable-HTTP-style JSON-RPC endpoint per paired device:
+
+`POST https://<relay-host>/v1/mcp/<deviceId>`
+
+Authenticate with the one-time controller credential:
+
+`Authorization: Bearer <controllerCredential>`
+
+Supported MCP methods:
+- `initialize`
+- `notifications/initialized`
+- `ping`
+- `tools/list`
+- `tools/call`
+
+`tools/list` returns the latest tool manifest registered by the live editor. `tools/call` forwards a command to the paired device, waits for its execution result (up to 55 seconds), and returns an MCP tool result. If the device is offline, the tool call fails rather than reporting success.
+
+To connect a ChatGPT custom MCP connector after deployment, use the per-device endpoint URL and configure bearer-token authentication with the controller credential. Never paste the device credential into the connector. The connector must be configured by the account owner; this repository cannot create that ChatGPT connection on the user's behalf.
+
+The endpoint and UI are code-complete groundwork only. Before public deployment, add and test pairing rate limits, credential revocation/rotation, constant-time credential verification, and operational monitoring. Keep the relay limited to command metadata and results; media files stay on-device.
