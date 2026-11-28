@@ -194,12 +194,14 @@ export function withRetry(send: LLMSend, opts: RetryOptions = {}): LLMSend {
         const backoff = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
         const retryAfter =
           error instanceof LLMHttpError ? error.retryAfterMs : undefined;
-        const ceiling =
+        // Retry-After is a minimum wait requested by the provider. Never cap it
+        // to maxDelayMs or apply full jitter below it: doing so retries too early
+        // and can intensify a provider rate limit.
+        const delay =
           retryAfter !== undefined
-            ? Math.min(maxDelayMs, Math.max(backoff, retryAfter))
-            : backoff;
-        // Full jitter to avoid thundering-herd retries.
-        await abortableSleep(Math.random() * ceiling, sleep, opts.signal);
+            ? Math.max(backoff, retryAfter) + Math.random() * Math.min(1000, baseDelayMs)
+            : Math.random() * backoff;
+        await abortableSleep(delay, sleep, opts.signal);
         attempt++;
       }
     }
