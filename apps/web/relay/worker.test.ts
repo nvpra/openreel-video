@@ -119,3 +119,21 @@ describe("Kenzo MCP request limits", () => {
     expect(response.status).toBe(413);
   });
 });
+
+describe("Kenzo pairing rate limiter", () => {
+  it("allows five pairing attempts per ten-minute window and rejects the sixth", async () => {
+    let attempts: number[] = [];
+    const room = new KenzoRoom({
+      storage: {
+        get: async () => attempts,
+        put: async (_key: string, value: number[]) => { attempts = value; },
+      },
+    }, {});
+    for (let index = 0; index < 5; index += 1) {
+      const response = await room.fetch(new Request("https://room.internal/_rate-limit", { method: "POST" }));
+      expect(response.status).toBe(200);
+    }
+    const limited = await room.fetch(new Request("https://room.internal/_rate-limit", { method: "POST" }));
+    expect(limited.status).toBe(429);
+  });
+});
