@@ -1,9 +1,5 @@
 name: CI
 
-permissions:
-  contents: read
-  issues: write
-
 on:
   push:
     branches: [feat/ios-app, main]
@@ -179,22 +175,11 @@ jobs:
       # exists) and the GPU-vs-fallback pixel comparisons skip themselves, with a
       # "skipped-comparison" annotation, when no adapter is available.
       # Playwrights own --shard slices by test count, which put every long no-GPU test on one shard.
-      - name: Run e2e suite (automatic retry once)
-        id: e2e
+      - name: Run e2e suite
         working-directory: apps/web
-        shell: bash
         run: |
           node e2e/shard-plan.mjs ${{ matrix.shard }} 10 > "$RUNNER_TEMP/shard-plan.json"
-          for attempt in 1 2; do
-            echo "Playwright attempt $attempt/2"
-            if OPENREEL_E2E_DIST="$RUNNER_TEMP/openreel-e2e" OPENREEL_E2E_SHARD_PLAN="$RUNNER_TEMP/shard-plan.json" pnpm test:e2e; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 1 ]; then
-              echo "First attempt failed; retrying this shard once."
-            fi
-          done
-          exit 1
+          OPENREEL_E2E_DIST="$RUNNER_TEMP/openreel-e2e" OPENREEL_E2E_SHARD_PLAN="$RUNNER_TEMP/shard-plan.json" pnpm test:e2e
 
       - name: Upload Playwright report and traces
         if: failure()
@@ -205,39 +190,3 @@ jobs:
             apps/web/playwright-report/
             apps/web/test-results/
           retention-days: 7
-
-      - name: Create failure report for manual repair
-        if: failure()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const shard = "${{ matrix.shard }}";
-            const title = `CI failure: E2E shard ${shard} (run #${context.runNumber})`;
-            const existing = await github.paginate(github.rest.issues.listForRepo, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: "open",
-              per_page: 100
-            });
-            if (existing.some(issue => issue.title === title)) {
-              core.info("A matching open failure report already exists.");
-              return;
-            }
-            const body = [
-              "## Automatic CI recovery could not resolve this failure",
-              "",
-              "- **Workflow run:** " + context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
-              "- **Commit:** \`" + context.sha + "\`",
-              "- **E2E shard:** " + shard + "/10",
-              "",
-              "The E2E command was retried once automatically. It still failed.",
-              "Review the Playwright report and traces in the workflow artifacts, identify the root cause, make a focused fix, and rerun CI.",
-              "",
-              "This issue is a diagnostic report; it does not authorize automatic edits to application code."
-            ].join("\n");
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              body
-            });
