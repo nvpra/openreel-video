@@ -4477,3 +4477,42 @@ button.workspace-track-badge:hover {
 
 .workspace-stock-grid.is-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .workspace-stock-grid.is-compact > button > span { height: 52px; }
+
+
+/* KENZO workspace refinement — scoped to the editor; preserves OpenReel editing behavior. */
+.editor-shell {
+  --kenzo-accent: #24d6ad;
+  --kenzo-violet: #8b7bff;
+}
+.editor-shell .workspace-surface {
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 3%, transparent);
+}
+.editor-shell .editor-stage {
+  background:
+    radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--kenzo-accent) 5%, transparent), transparent 62%),
+    var(--stage-bg);
+}
+.editor-shell .editor-resizer:hover > span {
+  background: color-mix(in srgb, var(--kenzo-accent) 70%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--kenzo-accent) 24%, transparent);
+}
+.editor-shell :where(button, [role="button"], input, select, textarea):focus-visible {
+  outline: 2px solid var(--kenzo-accent);
+  outline-offset: 2px;
+}
+.editor-shell .editor-workspace-tabs button[aria-pressed="true"] {
+  color: var(--kenzo-accent);
+  background: color-mix(in srgb, var(--kenzo-accent) 12%, transparent);
+  box-shadow: inset 0 -2px 0 var(--kenzo-accent);
+}
+@media (max-width: 767px) {
+  .editor-shell.editor-phone .editor-stage {
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .editor-shell.editor-phone .editor-workspace-tabs button,
+  .editor-shell.editor-phone .editor-rail button {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
