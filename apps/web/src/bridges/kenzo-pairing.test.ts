@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createKenzoPairing } from "./kenzo-pairing";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("createKenzoPairing", () => {
   it("requests a new private relay session and returns one-time credentials", async () => {
