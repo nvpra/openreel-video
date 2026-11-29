@@ -3,7 +3,7 @@
  * Reuses the shared LiveEditorHost so remote edits affect the visible project
  * and its normal undo history. Pairing credentials remain in caller memory.
  */
-import { getLiveEditorHost } from "./host-singleton";
+import { getLiveEditorHost, runExclusive } from "./host-singleton";
 import { createKenzoEditorRuntime, type KenzoEditorRuntimeOptions } from "../../bridges/kenzo-editor-runtime";
 import type { KenzoRemoteCommand, KenzoToolDefinition } from "../../bridges/kenzo-remote-command-bridge";
 
@@ -16,6 +16,7 @@ export function createKenzoLiveEditorRuntime(options: KenzoLiveRuntimeOptions) {
   return createKenzoEditorRuntime({
     ...options,
     host: getLiveEditorHost(),
+    runExclusive,
     confirmDestructiveAction: options.confirmDestructiveAction,
   });
 }
