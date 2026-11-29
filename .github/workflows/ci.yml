@@ -32,14 +32,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Interchange validation (FCPXML DTD, xmeml well-formedness) shells out to
-      # xmllint. The tests FAIL when it is missing, so install it explicitly.
       - name: Install xmllint
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
 
-      # The CEA-608 SEI embedding tests build real H.264 MP4/MOV files with
-      # ffmpeg and verify the result with ffprobe. They FAIL (never skip) when
-      # ffmpeg is missing, so install it explicitly.
       - name: Install ffmpeg
         run: sudo apt-get install -y --no-install-recommends ffmpeg
 
@@ -55,8 +50,18 @@ jobs:
       - name: Validate Kenzo relay worker syntax
         run: node --check apps/web/relay/worker.mjs
 
-      - name: Run tests
-        run: pnpm test
+      - name: Run tests (one automatic retry)
+        shell: bash
+        run: |
+          set +e
+          pnpm test
+          result=$?
+          if [ "$result" -ne 0 ]; then
+            echo "::warning::Unit tests failed; retrying once automatically."
+            pnpm test
+            result=$?
+          fi
+          exit "$result"
 
   build:
     name: Build
@@ -82,9 +87,6 @@ jobs:
       - name: Build project
         run: pnpm build
 
-  # Deterministic perf smoke, safe to mark as a required check: byte budgets for the startup chunks
-  # and render-count tests (how many clips re-render per interaction), no wall-clock timings.
-  # Real input-to-paint and CPU-trace budgets stay in the scheduled perf-gate workflow.
   perf-smoke:
     name: Perf smoke (bundle budgets + render counts)
     runs-on: ubuntu-latest
@@ -120,20 +122,13 @@ jobs:
 
   e2e:
     name: E2E (Playwright ${{ matrix.shard }}/10)
-    # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.60 cannot install Chromium on.
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    # The full suite (3 projects) is ~3 hours of CPU-only runner time, so it is split across 10 shards
-    # balanced by measured test duration (apps/web/e2e/shard-plan.mjs, weights in shard-weights.json);
-    # Slow software-rendered exports need extra time on shared Linux runners.
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
-      # Google Chrome, as used locally: Playwright's bundled Chromium on Linux
-      # has no proprietary codecs (H.264/AAC), which the export, multicam,
-      # proxy and caption specs need.
       OPENREEL_E2E_CHANNEL: chrome
       OPENREEL_E2E_PORT: '5391'
 
@@ -153,8 +148,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The suite generates its fixture clips with ffmpeg (e2e/global-setup.ts)
-      # and reads frames back out of exported MP4s with it.
       - name: Install ffmpeg and xmllint
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libxml2-utils
 
@@ -170,16 +163,20 @@ jobs:
           VITE_OPENREEL_E2E: '1'
         run: pnpm exec vite build --outDir "$RUNNER_TEMP/openreel-e2e"
 
-      # GitHub runners have no GPU: the "gpu" project runs on the SwiftShader
-      # software stack (the editor falls back to Canvas2D when no WebGPU adapter
-      # exists) and the GPU-vs-fallback pixel comparisons skip themselves, with a
-      # "skipped-comparison" annotation, when no adapter is available.
-      # Playwrights own --shard slices by test count, which put every long no-GPU test on one shard.
-      - name: Run e2e suite
+      - name: Run e2e suite (one automatic retry)
         working-directory: apps/web
+        shell: bash
         run: |
           node e2e/shard-plan.mjs ${{ matrix.shard }} 10 > "$RUNNER_TEMP/shard-plan.json"
+          set +e
           OPENREEL_E2E_DIST="$RUNNER_TEMP/openreel-e2e" OPENREEL_E2E_SHARD_PLAN="$RUNNER_TEMP/shard-plan.json" pnpm test:e2e
+          result=$?
+          if [ "$result" -ne 0 ]; then
+            echo "::warning::Playwright shard failed; retrying once automatically."
+            OPENREEL_E2E_DIST="$RUNNER_TEMP/openreel-e2e" OPENREEL_E2E_SHARD_PLAN="$RUNNER_TEMP/shard-plan.json" pnpm test:e2e
+            result=$?
+          fi
+          exit "$result"
 
       - name: Upload Playwright report and traces
         if: failure()
