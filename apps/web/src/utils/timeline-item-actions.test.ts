@@ -6,6 +6,7 @@ import {
   duplicateTimelineItem,
   getTimelineItemRanges,
   getSplittableTimelineItemIds,
+  hasSplittableTimelineItem,
   getTimelineMarqueeSelection,
   getTimelineSelectionItems,
   getTimelineTrackSelection,
@@ -247,6 +248,22 @@ describe("timeline item actions", () => {
         2,
       ),
     ).toEqual(["media-1", "text-1"]);
+  });
+
+  it("checks split eligibility without allocating a changing selected-id list", () => {
+    const project = {
+      timeline: {
+        tracks: [{ id: "track-1", clips: [
+          { id: "media-1", startTime: 0, duration: 4 },
+          { id: "media-2", startTime: 5, duration: 2 },
+        ] }],
+      },
+      textClips: [{ id: "text-1", trackId: "text-track", startTime: 1, duration: 4 }],
+    } as Project;
+
+    expect(hasSplittableTimelineItem(project, ["media-1", "text-1"], 2)).toBe(true);
+    expect(hasSplittableTimelineItem(project, ["media-1", "text-1"], 4)).toBe(false);
+    expect(hasSplittableTimelineItem(project, [], 2)).toBe(false);
   });
 
   it("marquee-selects media and every overlay family by time and track geometry", () => {
