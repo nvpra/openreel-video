@@ -26,6 +26,8 @@ export type KenzoEditorRuntimeOptions = {
   ) => Promise<boolean>;
   onStatus?: (status: "connecting" | "online" | "offline" | "error") => void;
   onCommand?: Parameters<typeof createKenzoRemoteBridge>[0]["onCommand"];
+  /** Serialize edits with local chat and other editor transactions when provided. */
+  runExclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
 };
 
 /**
@@ -51,7 +53,10 @@ export function createKenzoEditorRuntime(options: KenzoEditorRuntimeOptions) {
     onStatus: options.onStatus,
     onCommand: options.onCommand,
     executeTool: async (name, args) => {
-      const result = await executeTool(name, args, options.host);
+      const execute = () => executeTool(name, args, options.host);
+      const result = options.runExclusive
+        ? await options.runExclusive(execute)
+        : await execute();
       return {
         content: [{ type: "text", text: result.summary }],
         isError: !result.ok,
