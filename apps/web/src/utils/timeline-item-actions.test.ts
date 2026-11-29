@@ -253,16 +253,20 @@ describe("timeline item actions", () => {
   it("checks split eligibility without allocating a changing selected-id list", () => {
     const project = {
       timeline: {
-        tracks: [{ id: "track-1", clips: [
-          { id: "media-1", startTime: 0, duration: 4 },
-          { id: "media-2", startTime: 5, duration: 2 },
-        ] }],
+        tracks: [{
+          id: "track-1",
+          clips: [
+            { id: "media-1", startTime: 0, duration: 4 },
+            { id: "media-2", startTime: 5, duration: 2 },
+          ],
+        }],
       },
       textClips: [{ id: "text-1", trackId: "text-track", startTime: 1, duration: 4 }],
     } as Project;
 
     expect(hasSplittableTimelineItem(project, ["media-1", "text-1"], 2)).toBe(true);
-    expect(hasSplittableTimelineItem(project, ["media-1", "text-1"], 4)).toBe(false);
+    // At t=5, the first media/text clips have ended and the next media clip has not started.
+    expect(hasSplittableTimelineItem(project, ["media-1", "text-1"], 5)).toBe(false);
     expect(hasSplittableTimelineItem(project, [], 2)).toBe(false);
   });
 
