@@ -5,6 +5,7 @@ on:
     branches: [feat/ios-app, main]
   pull_request:
     branches: [feat/ios-app, main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
