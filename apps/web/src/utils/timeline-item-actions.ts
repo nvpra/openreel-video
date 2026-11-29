@@ -210,6 +210,27 @@ export function getSplittableTimelineItemIds(
   return result;
 }
 
+/** Fast boolean form for toolbar state: avoids allocating a changing ID array on every playhead tick. */
+export function hasSplittableTimelineItem(
+  project: Project,
+  selectedIds: readonly string[],
+  time: number,
+): boolean {
+  if (selectedIds.length === 0) return false;
+  const selected = new Set(selectedIds);
+  const containsPlayhead = (clip: { id: string; startTime: number; duration: number }) =>
+    selected.has(clip.id) && time > clip.startTime && time < clip.startTime + clip.duration;
+
+  for (const track of project.timeline.tracks) {
+    if (track.clips.some(containsPlayhead)) return true;
+  }
+  if ((project.textClips ?? []).some(containsPlayhead)) return true;
+  if ((project.shapeClips ?? []).some(containsPlayhead)) return true;
+  if ((project.svgClips ?? []).some(containsPlayhead)) return true;
+  if ((project.stickerClips ?? []).some(containsPlayhead)) return true;
+  return false;
+}
+
 export function getTimelineSelectionItems(project: Project): SelectionItem[] {
   return getTimelineItemRanges(project).map(toSelectionItem);
 }
