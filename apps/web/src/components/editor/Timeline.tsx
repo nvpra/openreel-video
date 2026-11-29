@@ -63,7 +63,7 @@ import { reconcileGroupSelection, trackHasAudioItems, trackHasVisualItems, graph
 import {
 
   getTimelineItemRanges,
-  getSplittableTimelineItemIds,
+  hasSplittableTimelineItem,
   getTimelineMarqueeSelection,
 } from "../../utils/timeline-item-actions";
 import {
@@ -426,9 +426,11 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
     [project, explicitClipIds, linkedSelection],
   );
   const editableClipIds = editableSelection.ids;
-  const splittableSelectedClipIds = useTimelineStore(useShallow(state =>
-    getSplittableTimelineItemIds(project, editableClipIds, state.playheadPosition),
-  ));
+  // Only the toolbar's enabled state is needed here. Returning a boolean keeps
+  // the full Timeline (and its mounted clip lanes) out of every playhead tick.
+  const hasSplittableSelectedClip = useTimelineStore(state =>
+    hasSplittableTimelineItem(project, editableClipIds, state.playheadPosition),
+  );
   const selectedMediaClipIds = useMemo(() => {
     const mediaClipIds = new Set<string>();
     for (const track of tracks) for (const clip of track.clips) mediaClipIds.add(clip.id);
@@ -1090,7 +1092,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
         <TLTool title={scrubAudio ? "Audio scrubbing on" : "Audio scrubbing off"} active={scrubAudio} onClick={toggleScrubAudio}>{scrubAudio ? <Volume2 size={16} /> : <VolumeX size={16} />}</TLTool>
         <TLTool title="Linked selection" active={linkedSelection} onClick={() => useEditorWorkspaceStore.getState().setLinkedSelection(!linkedSelection)}><Link2 size={16} /></TLTool>
         <TLTool title="Add marker (M)" onClick={() => { void addMarkerAtPlayhead(); }}><Bookmark size={16} /></TLTool>
-        <TLTool title="Split (S)" onClick={handleSplit} disabled={splittableSelectedClipIds.length === 0}><Columns2 size={16} /></TLTool>
+        <TLTool title="Split (S)" onClick={handleSplit} disabled={!hasSplittableSelectedClip}><Columns2 size={16} /></TLTool>
         <TLTool title="Delete (Del)" onClick={handleDelete} disabled={editableClipIds.length===0}><Trash2 size={16} /></TLTool>
         <EditPointTrimEntry />
         <span className="workspace-toolbar-divider" />
@@ -1113,21 +1115,21 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
 
         <TLTool
           onClick={handleSplit}
-          disabled={splittableSelectedClipIds.length === 0}
+          disabled={!hasSplittableSelectedClip}
           title="Split (S)"
         >
           <Scissors size={16} aria-hidden />
         </TLTool>
         <TLTool
           onClick={() => handleTrimToPlayhead(true)}
-          disabled={splittableSelectedClipIds.length === 0}
+          disabled={!hasSplittableSelectedClip}
           title="Trim start to playhead (Q)"
         >
           <CornerDownLeft size={16} aria-hidden />
         </TLTool>
         <TLTool
           onClick={() => handleTrimToPlayhead(false)}
-          disabled={splittableSelectedClipIds.length === 0}
+          disabled={!hasSplittableSelectedClip}
           title="Trim end to playhead (W)"
         >
           <CornerDownRight size={16} aria-hidden />
