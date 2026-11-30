@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [feat/ios-app, main]
+    branches: [feat/ios-app, main, fix/kenzo-timeline-tungsten]
   pull_request:
     branches: [feat/ios-app, main]
   workflow_dispatch:
