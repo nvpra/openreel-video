@@ -131,9 +131,6 @@ jobs:
     env:
       OPENREEL_E2E_CHANNEL: chrome
       OPENREEL_E2E_PORT: '5391'
-      PERF_PROFILE_DIR: ${{ runner.temp }}/openreel-perf-profiles
-      PERF_TRACE_DIR: ${{ runner.temp }}/openreel-perf-traces
-      PERF_REPORT: ${{ runner.temp }}/openreel-perf-report.json
 
     steps:
       - name: Checkout repository
@@ -169,6 +166,10 @@ jobs:
       - name: Run e2e suite (one automatic retry)
         working-directory: apps/web
         shell: bash
+        env:
+          PERF_PROFILE_DIR: ${{ runner.temp }}/openreel-perf-profiles
+          PERF_TRACE_DIR: ${{ runner.temp }}/openreel-perf-traces
+          PERF_REPORT: ${{ runner.temp }}/openreel-perf-report.json
         run: |
           node e2e/shard-plan.mjs ${{ matrix.shard }} 10 > "$RUNNER_TEMP/shard-plan.json"
           set +e
