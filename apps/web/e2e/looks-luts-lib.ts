@@ -101,17 +101,54 @@ async function waitForPoster(page: Page, ariaLabel: string, atTime?: number, def
   // imported LUT, a click that leaves the pointer on a card), which is common on a slow runner where playback
   // starts before the read. Park the pointer and only accept a resting poster.
   await page.mouse.move(5, 5);
-  await expect
-    .poll(
-      async () => {
-        const read = await readCard(page, ariaLabel);
-        if (read.state !== "poster") return false;
-        if (defEndsWith !== undefined && !read.def?.endsWith(defEndsWith)) return false;
-        return atTime === undefined || (read.time !== undefined && Math.abs(read.time - atTime) < 0.15);
-      },
-      { timeout: 45_000, message: `poster for ${ariaLabel}${atTime === undefined ? "" : ` at ${atTime}s`}` },
-    )
-    .toBe(true);
+  let lastRead: CardRead | null = null;
+  try {
+    await expect
+      .poll(
+        async () => {
+          lastRead = await readCard(page, ariaLabel);
+          if (lastRead.state !== "poster") return false;
+          if (defEndsWith !== undefined && !lastRead.def?.endsWith(defEndsWith)) return false;
+          return atTime === undefined || (lastRead.time !== undefined && Math.abs(lastRead.time - atTime) < 0.15);
+        },
+        { timeout: 45_000, message: `poster for ${ariaLabel}${atTime === undefined ? "" : ` at ${atTime}s`}` },
+      )
+      .toBe(true);
+  } catch (error) {
+    const diagnostics = await page.evaluate((selector) => {
+      const canvas = document.querySelector(selector) as HTMLCanvasElement | null;
+      if (!canvas) return { found: false, viewport: { width: innerWidth, height: innerHeight } };
+      const rect = canvas.getBoundingClientRect();
+      const ancestors: Array<Record<string, unknown>> = [];
+      let node: HTMLElement | null = canvas;
+      while (node && ancestors.length < 8) {
+        const style = getComputedStyle(node);
+        ancestors.push({
+          tag: node.tagName,
+          className: typeof node.className === "string" ? node.className.slice(0, 120) : "",
+          top: Math.round(node.getBoundingClientRect().top),
+          bottom: Math.round(node.getBoundingClientRect().bottom),
+          scrollTop: node.scrollTop,
+          clientHeight: node.clientHeight,
+          scrollHeight: node.scrollHeight,
+          overflowY: style.overflowY,
+        });
+        node = node.parentElement;
+      }
+      return {
+        found: true,
+        state: canvas.dataset.previewState,
+        source: canvas.dataset.previewSource,
+        def: canvas.dataset.previewDef,
+        time: canvas.dataset.previewTime,
+        rect: { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height },
+        connected: canvas.isConnected,
+        viewport: { width: innerWidth, height: innerHeight },
+        ancestors,
+      };
+    }, cardSelector(ariaLabel));
+    throw new Error(`${(error as Error).message}\nLast poster read: ${JSON.stringify(lastRead)}\nPoster DOM diagnostics: ${JSON.stringify(diagnostics)}`);
+  }
   return readCard(page, ariaLabel);
 }
 
