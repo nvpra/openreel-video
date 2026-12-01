@@ -1668,22 +1668,23 @@ export const Preview: React.FC = () => {
   const motionPathClipId = useUIStore((state) => state.motionPathClipId);
   const select = useUIStore((state) => state.select);
 
-  const {
-    playheadPosition,
-    playbackState,
-    playbackLockedReason,
-    playbackRate,
-    loopEnabled,
-    loopStart,
-    loopEnd,
-    isScrubbing,
-    scrubPosition,
-    pause,
-    togglePlayback,
-    seekTo,
-    seekRelative,
-    setPlayheadPosition,
-  } = useTimelineStore();
+  // Subscribe only to the timeline fields used by Preview. The previous
+  // whole-store subscription rerendered this large component for every
+  // unrelated timeline update.
+  const playheadPosition = useTimelineStore((state) => state.playheadPosition);
+  const playbackState = useTimelineStore((state) => state.playbackState);
+  const playbackLockedReason = useTimelineStore((state) => state.playbackLockedReason);
+  const playbackRate = useTimelineStore((state) => state.playbackRate);
+  const loopEnabled = useTimelineStore((state) => state.loopEnabled);
+  const loopStart = useTimelineStore((state) => state.loopStart);
+  const loopEnd = useTimelineStore((state) => state.loopEnd);
+  const isScrubbing = useTimelineStore((state) => state.isScrubbing);
+  const scrubPosition = useTimelineStore((state) => state.scrubPosition);
+  const pause = useTimelineStore((state) => state.pause);
+  const togglePlayback = useTimelineStore((state) => state.togglePlayback);
+  const seekTo = useTimelineStore((state) => state.seekTo);
+  const seekRelative = useTimelineStore((state) => state.seekRelative);
+  const setPlayheadPosition = useTimelineStore((state) => state.setPlayheadPosition);
 
   useEffect(() => {
     isScrubbingRef.current = isScrubbing;
