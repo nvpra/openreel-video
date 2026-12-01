@@ -107,8 +107,9 @@ for (const n of SIZES) {
       await page.waitForTimeout(500);
       // Scroll: 240 frames sweeping the sequence (40 px per frame on a 100 px/s timeline).
       const scrollStep = `(i) => { const el = document.querySelector('[data-testid="timeline-tracks-scroll"]'); el.scrollLeft = i * 40; }`;
-      // Scrub: move the playhead per animation frame, the way a drag on the ruler does.
-      const scrubStep = `(i) => window.__openreelE2E.timeline.getState().seekTo(i * 0.5)`;
+      // A ruler drag uses startScrubbing/updateScrubPosition/endScrubbing.
+      // seekTo() is a plain seek and bypasses the editor's low-latency scrub path.
+      const scrubStep = `(i) => window.__openreelE2E.timeline.getState().updateScrubPosition(i * 0.5)`;
       frames.scroll = await withProfile(page, `scroll-${n}`, () => frameRun(page, scrollStep, 240));
       // The sweep must really have rendered the clips at its end (clip 95 sits at 9500 px) and still be virtualised.
       await page.waitForTimeout(300);
@@ -118,13 +119,17 @@ for (const n of SIZES) {
       }));
       expect(mounted.last, "the clip at the end of the scroll sweep is rendered").toBe(true);
       expect(mounted.count, "off-screen clips are not mounted").toBeLessThan(80);
+      await page.evaluate(() => window.__openreelE2E.timeline.getState().startScrubbing(0));
       frames.scrub = await withProfile(page, `scrub-${n}`, () => frameRun(page, scrubStep, 240));
+      await page.evaluate(() => window.__openreelE2E.timeline.getState().endScrubbing());
       // The same with everything selected (select all, then scroll or scrub).
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
       await page.keyboard.press("Meta+a");
       await page.waitForTimeout(1500);
       frames.scrollSelected = await withProfile(page, `scroll-selected-${n}`, () => frameRun(page, scrollStep, 240));
+      await page.evaluate(() => window.__openreelE2E.timeline.getState().startScrubbing(0));
       frames.scrubSelected = await withProfile(page, `scrub-selected-${n}`, () => frameRun(page, scrubStep, 240));
+      await page.evaluate(() => window.__openreelE2E.timeline.getState().endScrubbing());
 
       const summary = {
         rippleSpeedMs: ops.rippleSpeed.map((r) => Math.round(r.ms)),
