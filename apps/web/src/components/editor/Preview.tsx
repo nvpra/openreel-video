@@ -1674,7 +1674,7 @@ export const Preview: React.FC = () => {
   const storePlayheadPosition = useTimelineStore((state) => state.playheadPosition);
   // Throttle React updates during scrubbing; the canvas still receives every
   // latest position through the imperative subscription below.
-  const [playheadPosition, setPlayheadPosition] = useState(storePlayheadPosition);
+  const [playheadPosition, setUiPlayheadPosition] = useState(storePlayheadPosition);
   const latestPlayheadPositionRef = useRef(storePlayheadPosition);
   const lastPlayheadUiUpdateRef = useRef(0);
   const playheadUiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3920,7 +3920,7 @@ export const Preview: React.FC = () => {
     const flushUiPosition = () => {
       playheadUiTimerRef.current = null;
       lastPlayheadUiUpdateRef.current = Date.now();
-      setPlayheadPosition(latestPlayheadPositionRef.current);
+      setUiPlayheadPosition(latestPlayheadPositionRef.current);
     };
     const unsubscribe = useTimelineStore.subscribe((state) => {
       const nextPosition = state.playheadPosition;
