@@ -131,6 +131,7 @@ jobs:
     env:
       OPENREEL_E2E_CHANNEL: chrome
       OPENREEL_E2E_PORT: '5391'
+      PERF_PROFILE_DIR: ${{ github.workspace }}/apps/web/test-results/perf-profiles
 
     steps:
       - name: Checkout repository
