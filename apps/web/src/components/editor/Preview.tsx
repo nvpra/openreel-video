@@ -1668,22 +1668,29 @@ export const Preview: React.FC = () => {
   const motionPathClipId = useUIStore((state) => state.motionPathClipId);
   const select = useUIStore((state) => state.select);
 
-  const {
-    playheadPosition,
-    playbackState,
-    playbackLockedReason,
-    playbackRate,
-    loopEnabled,
-    loopStart,
-    loopEnd,
-    isScrubbing,
-    scrubPosition,
-    pause,
-    togglePlayback,
-    seekTo,
-    seekRelative,
-    setPlayheadPosition,
-  } = useTimelineStore();
+  // Subscribe only to the timeline fields used by Preview. The previous
+  // whole-store subscription rerendered this large component for every
+  // unrelated timeline update.
+  const storePlayheadPosition = useTimelineStore((state) => state.playheadPosition);
+  // Throttle React updates during scrubbing; the canvas still receives every
+  // latest position through the imperative subscription below.
+  const [playheadPosition, setUiPlayheadPosition] = useState(storePlayheadPosition);
+  const latestPlayheadPositionRef = useRef(storePlayheadPosition);
+  const lastPlayheadUiUpdateRef = useRef(0);
+  const playheadUiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playbackState = useTimelineStore((state) => state.playbackState);
+  const playbackLockedReason = useTimelineStore((state) => state.playbackLockedReason);
+  const playbackRate = useTimelineStore((state) => state.playbackRate);
+  const loopEnabled = useTimelineStore((state) => state.loopEnabled);
+  const loopStart = useTimelineStore((state) => state.loopStart);
+  const loopEnd = useTimelineStore((state) => state.loopEnd);
+  const isScrubbing = useTimelineStore((state) => state.isScrubbing);
+  const scrubPosition = useTimelineStore((state) => state.scrubPosition);
+  const pause = useTimelineStore((state) => state.pause);
+  const togglePlayback = useTimelineStore((state) => state.togglePlayback);
+  const seekTo = useTimelineStore((state) => state.seekTo);
+  const seekRelative = useTimelineStore((state) => state.seekRelative);
+  const setPlayheadPosition = useTimelineStore((state) => state.setPlayheadPosition);
 
   useEffect(() => {
     isScrubbingRef.current = isScrubbing;
@@ -3909,6 +3916,36 @@ export const Preview: React.FC = () => {
     });
   }, [pausedFrames, renderPausedFrame]);
   useEffect(() => { requestPausedFrameRef.current = requestPausedFrame; }, [requestPausedFrame]);
+  useEffect(() => {
+    const flushUiPosition = () => {
+      playheadUiTimerRef.current = null;
+      lastPlayheadUiUpdateRef.current = Date.now();
+      setUiPlayheadPosition(latestPlayheadPositionRef.current);
+    };
+    const unsubscribe = useTimelineStore.subscribe((state) => {
+      const nextPosition = state.playheadPosition;
+      latestPlayheadPositionRef.current = nextPosition;
+      if (state.isScrubbing) {
+        requestPausedFrameRef.current(nextPosition);
+        const elapsed = Date.now() - lastPlayheadUiUpdateRef.current;
+        if (elapsed >= 100) {
+          if (playheadUiTimerRef.current) clearTimeout(playheadUiTimerRef.current);
+          playheadUiTimerRef.current = null;
+          flushUiPosition();
+        } else if (!playheadUiTimerRef.current) {
+          playheadUiTimerRef.current = setTimeout(flushUiPosition, 100 - elapsed);
+        }
+      } else {
+        if (playheadUiTimerRef.current) clearTimeout(playheadUiTimerRef.current);
+        playheadUiTimerRef.current = null;
+        flushUiPosition();
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (playheadUiTimerRef.current) clearTimeout(playheadUiTimerRef.current);
+    };
+  }, []);
   // Lets the comparison view / matte view render a frame on demand and wait for it.
   useEffect(() => {
     registerProgramFrameControl({
@@ -7195,6 +7232,9 @@ export const Preview: React.FC = () => {
 
   useEffect(() => {
     if (isPlaying) { pausedFrames.cancel(); releaseScrubVideoElements(); return; }
+    // Scrub frames are requested directly from the store subscription so the
+    // heavyweight Preview tree does not rerender for every pointer movement.
+    if (isScrubbing) return;
 
     if (isInteractingRef.current) {
       lastProjectForRenderRef.current = project;
