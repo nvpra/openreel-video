@@ -7,6 +7,8 @@ import {
   parseOpenAIResponse,
   AnthropicClient,
   OpenAIClient,
+  LLMHttpError,
+  withRetry,
   type LoopMessage,
 } from "./llm";
 
@@ -187,5 +189,51 @@ describe("OpenAI normalization", () => {
     });
     const res = await client.complete({ messages: [{ role: "user", content: "hi" }], tools: [] });
     expect(res.text).toBe("yo");
+  });
+});
+
+
+describe("LLM retry backoff", () => {
+  it("never retries before the provider Retry-After minimum, even above maxDelayMs", async () => {
+    const waits: number[] = [];
+    let attempts = 0;
+    const send = withRetry(async () => {
+      attempts++;
+      if (attempts === 1) throw new LLMHttpError("rate limited", 429, 12_000);
+      return { ok: true };
+    }, {
+      retries: 1,
+      baseDelayMs: 500,
+      maxDelayMs: 8_000,
+      sleep: async (ms) => { waits.push(ms); },
+    });
+
+    await expect(send({})).resolves.toEqual({ ok: true });
+    expect(attempts).toBe(2);
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThanOrEqual(12_000);
+  });
+
+  it("uses exponential backoff when Retry-After is absent", async () => {
+    const waits: number[] = [];
+    let attempts = 0;
+    const send = withRetry(async () => {
+      attempts++;
+      if (attempts <= 2) throw new LLMHttpError("rate limited", 429);
+      return { ok: true };
+    }, {
+      retries: 2,
+      baseDelayMs: 500,
+      maxDelayMs: 8_000,
+      sleep: async (ms) => { waits.push(ms); },
+    });
+
+    await expect(send({})).resolves.toEqual({ ok: true });
+    expect(attempts).toBe(3);
+    expect(waits).toHaveLength(2);
+    expect(waits[0]).toBeGreaterThanOrEqual(0);
+    expect(waits[0]).toBeLessThanOrEqual(500);
+    expect(waits[1]).toBeGreaterThanOrEqual(0);
+    expect(waits[1]).toBeLessThanOrEqual(1_000);
   });
 });

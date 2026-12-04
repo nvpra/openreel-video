@@ -122,7 +122,7 @@ function ConnectionForm({ onClose }: { onClose: () => void }) {
   );
   const [reveal, setReveal] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(
+  const [result, setResult] = useState<{ ok: boolean; text: string; status?: number; diagnosis?: string } | null>(
     null,
   );
   const [privacy, setPrivacy] = useState(false);
@@ -167,11 +167,18 @@ function ConnectionForm({ onClose }: { onClose: () => void }) {
           text: `Connected · ${Math.round(performance.now() - start)} ms · key stays on this computer`,
         });
     } catch (e) {
-      if (!ac.signal.aborted)
-        setResult({
-          ok: false,
-          text: e instanceof Error ? e.message : "Connection test failed.",
-        });
+      if (!ac.signal.aborted) {
+        const message = e instanceof Error ? e.message : "Connection test failed.";
+        const status = Number(message.match(/HTTP\s+(\d{3})/i)?.[1] ?? 0) || undefined;
+        const diagnosis =
+          status === 401 ? "API key ditolak atau tidak valid. Periksa key dan project yang dipakai." :
+          status === 403 ? "Akses ditolak. Periksa izin API, billing, dan pembatasan project." :
+          status === 404 ? "Model atau alamat endpoint tidak ditemukan. Periksa Model ID dan Base URL." :
+          status === 429 ? "Batas permintaan atau kuota tercapai. Periksa penggunaan dan limit di dashboard provider." :
+          status && status >= 500 ? "Server provider sedang bermasalah. Coba lagi nanti." :
+          "Periksa koneksi, Base URL, Model ID, dan pengaturan provider.";
+        setResult({ ok: false, text: message, status, diagnosis });
+      }
     } finally {
       if (!ac.signal.aborted) setTesting(false);
     }
@@ -290,10 +297,23 @@ function ConnectionForm({ onClose }: { onClose: () => void }) {
           }
         >
           {result ? (
-            <>
-              {result.ok && <Check size={13} />}
-              {result.text}
-            </>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1">
+                {result.ok && <Check size={13} />}
+                {result.text}
+              </div>
+              {!result.ok && (
+                <div className="rounded-md border border-status-error/25 bg-bg-2 p-2 text-fg-2">
+                  <strong>Diagnostik{result.status ? ` · HTTP ${result.status}` : ""}</strong>
+                  <p>{result.diagnosis}</p>
+                  <p className="mt-1 text-fg-muted">Provider: {providers.find(p => p.id === selected)?.name ?? selected} · Model: {draft.model || "belum diisi"}</p>
+                  {selected === "google" && result.status === 429 && (
+                    <a className="mt-1 inline-block underline text-accent" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">Periksa kuota dan batas Gemini</a>
+                  )}
+                  <p className="mt-1 text-fg-muted">API key sengaja disembunyikan. Jangan kirim atau bagikan key.</p>
+                </div>
+              )}
+            </div>
           ) : (
             rememberAvailable
               ? "Your key stays on this computer. Tick Remember on this device to keep it in your system keychain. Test sends a short request to your provider."
